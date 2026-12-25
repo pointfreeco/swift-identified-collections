@@ -165,3 +165,98 @@ extension IdentifiedArray {
     self._dictionary.reserveCapacity(minimumCapacity)
   }
 }
+
+extension Slice
+where Base: _IdentifiedCollection & BidirectionalCollection & RangeReplaceableCollection {
+  @inlinable
+  mutating func _mutateBase(_ body: (inout Base) -> Void) {
+    var base: Base
+    if self.startIndex == self.base.startIndex && self.endIndex == self.base.endIndex {
+      base = self.base
+      self = Slice()
+    } else if let slice = self as? Slice<IdentifiedArray<Base.ID, Base.Element>> {
+      base = IdentifiedArray(slice) as! Base
+    } else {
+      base = Base(self)
+    }
+    body(&base)
+    self = Slice(base: base, bounds: base.startIndex..<base.endIndex)
+  }
+
+  @inlinable
+  public mutating func replaceSubrange(
+    _ subrange: Range<Index>,
+    with newElements: some Collection<Element>
+  ) {
+    precondition(
+      self.startIndex <= subrange.lowerBound && subrange.upperBound <= self.endIndex,
+      "Subrange out of bounds"
+    )
+    let lowerOffset = self.distance(from: self.startIndex, to: subrange.lowerBound)
+    let upperOffset = self.distance(from: self.startIndex, to: subrange.upperBound)
+    self._mutateBase { base in
+      let lowerBound = base.index(base.startIndex, offsetBy: lowerOffset)
+      let upperBound = base.index(base.startIndex, offsetBy: upperOffset)
+      base.replaceSubrange(lowerBound..<upperBound, with: newElements)
+    }
+  }
+
+  @inlinable
+  public mutating func replaceSubrange<R: RangeExpression>(
+    _ subrange: R,
+    with newElements: some Collection<Element>
+  ) where R.Bound == Index {
+    self.replaceSubrange(subrange.relative(to: self), with: newElements)
+  }
+
+  @inlinable
+  public mutating func append(_ newElement: Element) {
+    self._mutateBase { base in
+      base.append(contentsOf: CollectionOfOne(newElement))
+    }
+  }
+
+  @inlinable
+  public mutating func append(contentsOf newElements: some Sequence<Element>) {
+    self._mutateBase { base in
+      base.append(contentsOf: newElements)
+    }
+  }
+
+  @inlinable
+  public mutating func insert(_ newElement: Element, at i: Index) {
+    precondition(
+      self.startIndex <= i && i <= self.endIndex,
+      "Index out of bounds"
+    )
+    let offset = self.distance(from: self.startIndex, to: i)
+    self._mutateBase { base in
+      let index = base.index(base.startIndex, offsetBy: offset)
+      base.insert(newElement, at: index)
+    }
+  }
+
+  @inlinable
+  public mutating func insert(contentsOf newElements: some Collection<Element>, at i: Index) {
+    self.replaceSubrange(i..<i, with: newElements)
+  }
+
+  @inlinable
+  public static func += (lhs: inout Self, rhs: some Sequence<Element>) {
+    lhs.append(contentsOf: rhs)
+  }
+
+  @inlinable
+  public static func + (lhs: Self, rhs: some Sequence<Element>) -> Self {
+    var lhs = lhs
+    lhs.append(contentsOf: rhs)
+    return lhs
+  }
+
+  @inlinable
+  public static func + (lhs: Self, rhs: some RangeReplaceableCollection<Element>) -> Self {
+    var lhs = lhs
+    lhs.append(contentsOf: rhs)
+    return lhs
+  }
+}
