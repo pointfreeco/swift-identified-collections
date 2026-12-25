@@ -112,7 +112,14 @@ extension IdentifiedArray {
   ///   provided that `ID` implements high-quality hashing.
   @inlinable
   public init(_ elements: SubSequence) {
-    self.init(uncheckedUniqueElements: elements, id: elements.base.id)
+    self.init(
+      id: elements.base.id,
+      _id: elements.base._id,
+      _dictionary: .init(
+        uncheckedUniqueKeysWithValues:
+          elements.base._dictionary.elements[elements.startIndex..<elements.endIndex]
+      )
+    )
   }
 
   /// Creates an empty array.
@@ -170,7 +177,7 @@ extension IdentifiedArray where Element: Identifiable, ID == Element.ID {
       return
     }
     if let elements = elements as? SubSequence {
-      self.init(uncheckedUniqueElements: elements, id: elements.base.id)
+      self.init(elements)
       return
     }
     self.init(

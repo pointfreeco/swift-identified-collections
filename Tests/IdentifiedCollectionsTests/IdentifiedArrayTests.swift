@@ -387,6 +387,256 @@ final class IdentifiedArrayTests: XCTestCase {
     XCTAssertEqual([1, 4, 3], items.map(\.id))
   }
 
+  func testDiscontiguousSliceConcatenation() {
+    let models = [
+      User(id: 1, name: "Blob"),
+      User(id: 2, name: "Blob, Jr."),
+      User(id: 3, name: "Blob, Sr."),
+    ]
+    let identifiedModels = IdentifiedArrayOf(uniqueElements: models)
+
+    // prefix + suffix
+    do {
+      let fromSlices: Slice<IdentifiedArrayOf<User>> =
+        identifiedModels.prefix(1) + identifiedModels.suffix(1)
+      let fromArrays = Array(identifiedModels.prefix(1)) + Array(identifiedModels.suffix(1))
+
+      XCTAssertEqual(fromSlices.count, 2)
+      XCTAssertEqual(Array(fromSlices), fromArrays)
+      XCTAssertEqual(IdentifiedArray(fromSlices), IdentifiedArray(uniqueElements: fromArrays))
+      XCTAssertEqual(fromSlices.base, IdentifiedArray(uniqueElements: fromArrays))
+    }
+
+    // suffix + prefix (reversed order)
+    do {
+      let fromSlices = identifiedModels.suffix(1) + identifiedModels.prefix(1)
+      let fromArrays = Array(identifiedModels.suffix(1)) + Array(identifiedModels.prefix(1))
+
+      XCTAssertEqual(fromSlices.count, 2)
+      XCTAssertEqual(Array(fromSlices), fromArrays)
+      XCTAssertEqual(IdentifiedArray(fromSlices), IdentifiedArray(uniqueElements: fromArrays))
+    }
+
+    // Chained slice concatenation
+    do {
+      let fromSlices =
+        identifiedModels.prefix(1) + identifiedModels.suffix(1) + identifiedModels[1..<2]
+      XCTAssertEqual(
+        Array(fromSlices),
+        [models[0], models[2], models[1]]
+      )
+    }
+
+    // Overlapping slices / duplicate IDs
+    do {
+      let overlapping = identifiedModels.prefix(2) + identifiedModels.suffix(2)
+      XCTAssertEqual(Array(overlapping), models)
+
+      let samePrefix = identifiedModels.prefix(1) + identifiedModels.prefix(1)
+      XCTAssertEqual(Array(samePrefix), [models[0]])
+
+      let sameSuffix = identifiedModels.suffix(1) + identifiedModels.suffix(1)
+      XCTAssertEqual(Array(sameSuffix), [models[2]])
+
+      let duplicateWithDifferentValue =
+        identifiedModels.prefix(2)
+        + [User(id: 2, name: "Duplicate"), User(id: 4, name: "Blob, IV")]
+      XCTAssertEqual(
+        Array(duplicateWithDifferentValue),
+        [models[0], models[1], User(id: 4, name: "Blob, IV")]
+      )
+    }
+
+    // Concatenation with other collection/sequence types
+    do {
+      let slicePlusArray: Slice<IdentifiedArrayOf<User>> =
+        identifiedModels.prefix(1) + [models[2]]
+      XCTAssertEqual(Array(slicePlusArray), [models[0], models[2]])
+
+      let slicePlusArraySlice: Slice<IdentifiedArrayOf<User>> =
+        identifiedModels.prefix(1) + models.suffix(1)
+      XCTAssertEqual(Array(slicePlusArraySlice), [models[0], models[2]])
+
+      let slicePlusIdentifiedArray: Slice<IdentifiedArrayOf<User>> =
+        identifiedModels.prefix(1) + identifiedModels
+      XCTAssertEqual(Array(slicePlusIdentifiedArray), models)
+
+      let slicePlusAnySequence: Slice<IdentifiedArrayOf<User>> =
+        identifiedModels.prefix(1) + AnySequence([models[2]])
+      XCTAssertEqual(Array(slicePlusAnySequence), [models[0], models[2]])
+
+      let arrayPlusSlice: [User] = [models[2]] + identifiedModels.prefix(1)
+      XCTAssertEqual(arrayPlusSlice, [models[2], models[0]])
+
+      let arraySlicePlusSlice: ArraySlice<User> = models.suffix(1) + identifiedModels.prefix(1)
+      XCTAssertEqual(Array(arraySlicePlusSlice), [models[2], models[0]])
+
+      let identifiedArrayPlusSlice: IdentifiedArrayOf<User> =
+        identifiedModels + identifiedModels.suffix(1)
+      XCTAssertEqual(identifiedArrayPlusSlice, identifiedModels)
+
+      let anySequencePlusSlice: Slice<IdentifiedArrayOf<User>> =
+        AnySequence([models[2]]) + identifiedModels.prefix(1)
+      XCTAssertEqual(Array(anySequencePlusSlice), [models[2], models[0]])
+    }
+
+    // Verify original array is untouched
+    XCTAssertEqual(identifiedModels.elements, models)
+  }
+
+  func testSliceMutations() {
+    let models = [
+      User(id: 1, name: "Blob"),
+      User(id: 2, name: "Blob, Jr."),
+      User(id: 3, name: "Blob, Sr."),
+    ]
+    let identifiedModels = IdentifiedArrayOf(uniqueElements: models)
+
+    // +=
+    do {
+      var slice = identifiedModels.prefix(1)
+      slice += identifiedModels.suffix(1)
+      XCTAssertEqual(Array(slice), [models[0], models[2]])
+
+      var reversed = identifiedModels.suffix(1)
+      reversed += identifiedModels.prefix(1)
+      XCTAssertEqual(Array(reversed), [models[2], models[0]])
+
+      reversed += AnySequence([models[1], User(id: 1, name: "Duplicate")])
+      XCTAssertEqual(Array(reversed), [models[2], models[0], models[1]])
+    }
+
+    // append(_:) and append(contentsOf:) with COW verification
+    do {
+      var slice = identifiedModels.prefix(1)
+      slice.append(models[2])
+      XCTAssertEqual(Array(slice), [models[0], models[2]])
+
+      let copy = slice
+      slice.append(models[1])
+      slice.append(User(id: 1, name: "Duplicate"))
+      XCTAssertEqual(Array(slice), [models[0], models[2], models[1]])
+      XCTAssertEqual(Array(copy), [models[0], models[2]])
+
+      var suffixSlice = identifiedModels.suffix(1)
+      suffixSlice.append(contentsOf: identifiedModels.prefix(1))
+      XCTAssertEqual(Array(suffixSlice), [models[2], models[0]])
+    }
+
+    // insert(_:at:) and insert(contentsOf:at:)
+    do {
+      var slice = identifiedModels.prefix(1)
+      slice.insert(models[2], at: slice.startIndex)
+      XCTAssertEqual(Array(slice), [models[2], models[0]])
+
+      var suffixSlice = identifiedModels.suffix(1)
+      suffixSlice.insert(models[0], at: suffixSlice.startIndex)
+      XCTAssertEqual(Array(suffixSlice), [models[0], models[2]])
+
+      var suffixSliceAtEnd = identifiedModels.suffix(1)
+      suffixSliceAtEnd.insert(models[0], at: suffixSliceAtEnd.endIndex)
+      XCTAssertEqual(Array(suffixSliceAtEnd), [models[2], models[0]])
+
+      var insertedContents = identifiedModels.suffix(1)
+      insertedContents.insert(
+        contentsOf: identifiedModels.prefix(1), at: insertedContents.startIndex)
+      XCTAssertEqual(Array(insertedContents), [models[0], models[2]])
+    }
+
+    // replaceSubrange(_:with:) with Range and RangeExpression
+    do {
+      var slice = identifiedModels[1..<3]
+      slice.replaceSubrange(1..<2, with: [models[0], User(id: 4, name: "Blob, IV")])
+      XCTAssertEqual(Array(slice), [models[0], User(id: 4, name: "Blob, IV"), models[2]])
+
+      var closedRangeSlice = identifiedModels[1..<3]
+      closedRangeSlice.replaceSubrange(1...1, with: [models[0]])
+      XCTAssertEqual(Array(closedRangeSlice), [models[0], models[2]])
+
+      var partialRangeSlice = identifiedModels[1..<3]
+      partialRangeSlice.replaceSubrange(2..., with: [models[0]])
+      XCTAssertEqual(Array(partialRangeSlice), [models[1], models[0]])
+
+      var upToSlice = identifiedModels[1..<3]
+      upToSlice.replaceSubrange(..<2, with: [models[0]])
+      XCTAssertEqual(Array(upToSlice), [models[0], models[2]])
+
+      var throughSlice = identifiedModels[1..<3]
+      throughSlice.replaceSubrange(...1, with: [models[0]])
+      XCTAssertEqual(Array(throughSlice), [models[0], models[2]])
+
+      var dedupSlice = identifiedModels.prefix(2)
+      dedupSlice.replaceSubrange(0..<1, with: [User(id: 2, name: "Updated")])
+      XCTAssertEqual(Array(dedupSlice), [User(id: 2, name: "Updated")])
+
+      var emptySlice = identifiedModels[2..<2]
+      emptySlice.replaceSubrange(2..<2, with: [models[2], models[0]])
+      XCTAssertEqual(Array(emptySlice), [models[2], models[0]])
+    }
+
+    // removeFirst / removeLast / removeAll(keepingCapacity:) followed by append / insert
+    do {
+      var slice = identifiedModels[...]
+      let first = slice.removeFirst()
+      slice.append(first)
+      XCTAssertEqual(Array(slice), [models[1], models[2], models[0]])
+
+      let last = slice.removeLast()
+      slice.insert(last, at: slice.startIndex)
+      XCTAssertEqual(Array(slice), models)
+
+      var suffixSlice = identifiedModels.suffix(1)
+      suffixSlice.removeAll(keepingCapacity: true)
+      suffixSlice.append(models[0])
+      XCTAssertEqual(Array(suffixSlice), [models[0]])
+    }
+
+    // Identifiable element using a custom id key path
+    do {
+      struct AlternateIDModel: Equatable, Identifiable {
+        let id: Int
+        let alternateID: Int
+      }
+      let alternateModels = [
+        AlternateIDModel(id: 10, alternateID: 1),
+        AlternateIDModel(id: 20, alternateID: 2),
+        AlternateIDModel(id: 30, alternateID: 3),
+      ]
+      let alternateArray = IdentifiedArray(uniqueElements: alternateModels, id: \.alternateID)
+
+      let combined = alternateArray.prefix(1) + alternateArray.suffix(1)
+      XCTAssertEqual(Array(combined), [alternateModels[0], alternateModels[2]])
+      XCTAssertEqual(combined.base.id, \.alternateID)
+      XCTAssertEqual(combined.base[id: 1], alternateModels[0])
+      XCTAssertEqual(combined.base[id: 3], alternateModels[2])
+      XCTAssertNil(combined.base[id: 10])
+    }
+
+    // Non-Identifiable IdentifiedArray with custom id key path remains unaffected
+    do {
+      struct CustomModel: Equatable {
+        let value: Int
+        var label: String
+      }
+      let customModels = [
+        CustomModel(value: 1, label: "one"),
+        CustomModel(value: 2, label: "two"),
+        CustomModel(value: 3, label: "three"),
+      ]
+      let customArray = IdentifiedArray(uniqueElements: customModels, id: \.value)
+
+      let combined: [CustomModel] = customArray.prefix(1) + customArray.suffix(1)
+      XCTAssertEqual(combined, [customModels[0], customModels[2]])
+    }
+
+    // Non-IdentifiedArray Slice remains unaffected
+    do {
+      let rawSlice1 = Slice(base: [1, 2, 3], bounds: 0..<1)
+      let rawSlice2 = Slice(base: [1, 2, 3], bounds: 2..<3)
+      XCTAssertEqual(Array(rawSlice1 + rawSlice2), [1, 3])
+    }
+  }
+
   #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS)
     func testIdentifiedArrayComparatorSort() {
       struct Item: Identifiable {

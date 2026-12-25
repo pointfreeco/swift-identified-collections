@@ -38,6 +38,37 @@ final class IdentifiedArrayCollectionOperationsTests: XCTestCase {
       assertElementsEqual { $0.sort(using: KeyPathComparator(\.count, order: .reverse)) }
     }
   #endif
+  func testSliceConcatenationPublicAPI() {
+    let items = [Item(count: 1), Item(count: 2), Item(count: 3)]
+    let identified = IdentifiedArrayOf(uniqueElements: items)
+    let combined = identified.prefix(1) + identified.suffix(1)
+    XCTAssertEqual(Array(combined), [items[0], items[2]])
+
+    let reversed = identified.suffix(1) + identified.prefix(1)
+    XCTAssertEqual(Array(reversed), [items[2], items[0]])
+
+    var slice = identified.prefix(1)
+    slice += identified.suffix(1)
+    XCTAssertEqual(Array(slice), [items[0], items[2]])
+
+    var appended = identified.prefix(1)
+    appended.append(items[2])
+    appended.append(contentsOf: identified[1..<2])
+    XCTAssertEqual(Array(appended), [items[0], items[2], items[1]])
+
+    var inserted = identified.suffix(1)
+    inserted.insert(items[0], at: inserted.startIndex)
+    inserted.insert(contentsOf: identified[1..<2], at: 1)
+    XCTAssertEqual(Array(inserted), [items[0], items[1], items[2]])
+
+    var replaced = identified[1..<3]
+    replaced.replaceSubrange(1..<2, with: [items[0]])
+    XCTAssertEqual(Array(replaced), [items[0], items[2]])
+
+    var replacedRangeExpr = identified[1..<3]
+    replacedRangeExpr.replaceSubrange(1...1, with: [items[0]])
+    XCTAssertEqual(Array(replacedRangeExpr), [items[0], items[2]])
+  }
 }
 
 private struct Item: Identifiable, Comparable, Equatable {
